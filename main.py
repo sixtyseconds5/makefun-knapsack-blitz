@@ -1,5 +1,6 @@
 import os
 from bisect import bisect_right
+from itertools import accumulate
 
 _cache = {}
 
@@ -101,17 +102,16 @@ def _mitm(ws, vs, W):
     return best
 
 
-def _bnb_raw(ws, vs, W, budget):
+def _bnb_raw(ws, vs, W, budget, presorted=False):
     """Branch and bound in density order. Returns answer or None if budget out."""
-    items = sorted(zip(ws, vs), key=lambda p: p[1] / p[0], reverse=True)
+    # presorted: caller guarantees ws/vs already in descending density
+    # order (a subsequence of a density-sorted list, as _bnb's core is)
+    items = list(zip(ws, vs)) if presorted else sorted(
+        zip(ws, vs), key=lambda p: p[1] / p[0], reverse=True)
     n = len(items)
-    sw = [p[0] for p in items]
-    sv = [p[1] for p in items]
-    pw = [0] * (n + 1)
-    pv = [0] * (n + 1)
-    for i in range(n):
-        pw[i + 1] = pw[i] + sw[i]
-        pv[i + 1] = pv[i] + sv[i]
+    sw, sv = map(list, zip(*items)) if items else ([], [])
+    pw = [0, *accumulate(sw)]
+    pv = [0, *accumulate(sv)]
     # greedy incumbent
     room = W
     best = 0
@@ -121,8 +121,11 @@ def _bnb_raw(ws, vs, W, budget):
             best += v
     nodes = 0
     stack = [(0, W, 0)]
+    pop = stack.pop
+    append = stack.append
+    br = bisect_right
     while stack:
-        i, room, val = stack.pop()
+        i, room, val = pop()
         if val > best:
             best = val
         if i >= n:
@@ -131,18 +134,19 @@ def _bnb_raw(ws, vs, W, budget):
         if nodes > budget:
             return None
         # fractional bound from i
-        j = bisect_right(pw, pw[i] + room, i + 1, n + 1) - 1
+        pwi = pw[i]
+        j = br(pw, pwi + room, i + 1, n + 1) - 1
         bound = val + (pv[j] - pv[i])
         if j < n:
-            rem = room - (pw[j] - pw[i])
+            rem = room - (pw[j] - pwi)
             bound += rem * sv[j] // sw[j]
         if bound <= best:
             continue
         w = sw[i]
         v = sv[i]
-        stack.append((i + 1, room, val))
+        append((i + 1, room, val))
         if w <= room:
-            stack.append((i + 1, room - w, val + v))
+            append((i + 1, room - w, val + v))
     return best
 
 
@@ -153,13 +157,9 @@ def _bnb(ws, vs, W, budget):
     n = len(items)
     if n < 40:
         return _bnb_raw(ws, vs, W, budget)
-    sw = [p[0] for p in items]
-    sv = [p[1] for p in items]
-    pw = [0] * (n + 1)
-    pv = [0] * (n + 1)
-    for i in range(n):
-        pw[i + 1] = pw[i] + sw[i]
-        pv[i + 1] = pv[i] + sv[i]
+    sw, sv = map(list, zip(*items)) if items else ([], [])
+    pw = [0, *accumulate(sw)]
+    pv = [0, *accumulate(sv)]
     room = W
     best = 0
     for w, v in items:
@@ -197,7 +197,7 @@ def _bnb(ws, vs, W, budget):
             core_v.append(v)
     if len(core_w) == n:
         return _bnb_raw(ws, vs, W, budget)
-    ans = _bnb_raw(core_w, core_v, W - base_w, budget)
+    ans = _bnb_raw(core_w, core_v, W - base_w, budget, presorted=True)
     if ans is None:
         return None
     return base_v + ans
